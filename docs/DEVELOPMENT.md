@@ -74,11 +74,11 @@ npm run dev:server   # 終端機 2：啟動伺服器
 | `ADMIN_EMAIL` | 種子管理員 Email | 選填 | `admin@hexschool.com` |
 | `ADMIN_PASSWORD` | 種子管理員密碼 | 選填，正式環境務必設定 | 示範用弱密碼，定義於 `src/database.js` |
 | `NODE_ENV` | 為 `test` 時種子密碼用較低的雜湊成本 | 選填（Vitest 自動設為 `test`） | 無 |
-| `BASE_URL` | 保留，**目前沒有程式讀取** | — | — |
-| `ECPAY_MERCHANT_ID` | 保留給綠界金流，**尚未使用** | — | — |
-| `ECPAY_HASH_KEY` | 同上 | — | — |
-| `ECPAY_HASH_IV` | 同上 | — | — |
-| `ECPAY_ENV` | 同上 | — | — |
+| `BASE_URL` | 組綠界回傳網址（`/ecpay/result`、`/orders/:id`） | 選填 | `http://localhost:3001` |
+| `ECPAY_MERCHANT_ID` | 綠界特店編號 | 使用綠界付款時必要，缺少時 API 回 500 `ECPAY_CONFIG_ERROR` | 無 |
+| `ECPAY_HASH_KEY` | 綠界 HashKey（只在後端使用，不可放前端） | 同上 | 無 |
+| `ECPAY_HASH_IV` | 綠界 HashIV（只在後端使用，不可放前端） | 同上 | 無 |
+| `ECPAY_ENV` | `staging`（payment-stage）或 `production` | 選填 | `staging` |
 
 注意：
 
@@ -127,9 +127,38 @@ router.get('/:id', authMiddleware, (req, res) => {
 module.exports = router;
 ```
 
-目前的 handler 都是同步函式。專案用 Express 4，`async` handler 拋出的錯誤**不會**自動進到 `errorHandler`，若需要非同步操作，要自行 `try/catch` 並呼叫 `next(err)`。
+大部分 handler 是同步函式；需要呼叫外部 API 時才用 `async`。專案用 Express 4，`async` handler 拋出的錯誤**不會**自動進到 `errorHandler`，必須自行 `try/catch` 並呼叫 `next(err)`。實際範例是 `orderRoutes.js` 的 `POST /:id/ecpay/query`：
+
+```js
+router.post('/:id/ecpay/query', async (req, res, next) => {
+  try {
+    // …查訂單、取付款紀錄…
+    let result;
+    try {
+      result = await ecpay.queryTradeInfo(payment.merchant_trade_no);
+    } catch (err) {
+      return ecpayErrorResponse(res, err); // 已知的外部服務錯誤 → 自訂錯誤碼（502）
+    }
+    // …更新資料庫（db.transaction 內不可有 await）…
+  } catch (err) {
+    next(err); // 未預期錯誤交給 errorHandler
+  }
+});
+```
+
+注意 `db.transaction()` 內只能放同步程式：先 `await` 外部 API 取得結果，再進 transaction 寫入。
 
 需要由 `errorHandler` 回傳自訂訊息時，設定 `err.status` 與 `err.isOperational = true`（`error` 欄位仍會是 `INTERNAL_ERROR`，要自訂錯誤碼就直接在 handler 回應）。
+
+### 外部服務整合（`src/services/`）
+
+呼叫外部 API、計算簽章這類與 HTTP 路由無關的邏輯放在 `src/services/<service>.js`，路由只負責驗證輸入、查資料庫與組回應。目前只有 `src/services/ecpay.js`（綠界 AIO）。
+
+- **金鑰只從環境變數讀**（`process.env`），不可寫死在程式碼或傳到前端。設定缺漏時丟出可辨識的錯誤（例如 `EcpayError('ECPAY_CONFIG_ERROR')`），由路由轉成 500。
+- **外部服務的錯誤用自訂 Error 類別加 `code`**，路由依 `code` 決定 HTTP 狀態與 `error` 欄位，不要讓它落到 `errorHandler` 變成 `INTERNAL_ERROR`。
+- **HTTP 呼叫用 Node 內建 `fetch`**（不需安裝套件），加上 `AbortSignal.timeout()` 避免卡住。
+- **不要採信外部回傳到本站的資料**，要驗證簽章（綠界為 CheckMacValue，且比對用 `crypto.timingSafeEqual`），並比對金額、編號等關鍵欄位。
+- **測試不連外**：用 `vi.spyOn(globalThis, 'fetch')` 模擬外部回應，`afterEach` 呼叫 `vi.restoreAllMocks()`。範例見 `tests/ecpay.test.js`。
 
 ## 新增 Middleware 的步驟
 
@@ -221,7 +250,9 @@ SQLite 無法直接修改 `CHECK` 約束。例如要新增訂單狀態，需要�
 - 路徑參數寫 `{id}`，不是 Express 的 `:id`。
 - 可用的 `security`：`bearerAuth`、`sessionId`。兩個都列代表任一即可。
 - `tags` 現有：`Auth`、`Products`、`Cart`、`Orders`、`Admin Products`、`Admin Orders`。
+- `tags` 另有 `ECPay`（`ecpayRoutes.js`）。
 - 現有端點的註解都寫出完整回應結構，新端點請比照。
+- 多支端點共用的資料結構可以在路由檔中另寫一個 `@openapi` 區塊定義 `components.schemas`，再用 `$ref: '#/components/schemas/<名稱>'` 引用。現有範例：`orderRoutes.js` 的 `EcpayPayment`，被 `GET /api/orders/{id}` 與 `POST /api/orders/{id}/ecpay/query` 共用。
 
 ### 一般函式：JSDoc
 

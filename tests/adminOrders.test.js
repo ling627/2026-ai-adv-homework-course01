@@ -1,6 +1,8 @@
-const { app, request, getAdminToken, registerUser } = require('./setup');
+const { app, request, getAdminToken, registerUser, preserveProductStock } = require('./setup');
 
 describe('Admin Orders API', () => {
+  preserveProductStock();
+
   let adminToken;
   let orderId;
 

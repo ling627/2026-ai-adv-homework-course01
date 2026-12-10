@@ -12,7 +12,7 @@
       class="rounded-xl p-4 mb-6 text-sm"
       :class="paymentMessages[paymentResult].cls"
     >
-      {{ paymentMessages[paymentResult].text }}
+      {{ paymentDetail || paymentMessages[paymentResult].text }}
     </div>
 
     <!-- Order Info -->
@@ -70,22 +70,70 @@
       </table>
     </div>
 
-    <!-- Payment Buttons -->
-    <div v-if="order.status === 'pending'" class="flex gap-4">
-      <button
-        @click="handlePaySuccess"
-        :disabled="paying"
-        class="bg-sage text-white px-8 py-3 rounded-full text-sm font-medium hover:bg-sage/90 transition-colors disabled:opacity-50"
-      >
-        {{ paying ? '處理中...' : '付款成功' }}
-      </button>
-      <button
-        @click="handlePayFail"
-        :disabled="paying"
-        class="bg-red-500 text-white px-8 py-3 rounded-full text-sm font-medium hover:bg-red-600 transition-colors disabled:opacity-50"
-      >
-        {{ paying ? '處理中...' : '付款失敗' }}
-      </button>
+    <!-- ECPay Offline Payment Info (ATM / CVS / BARCODE) -->
+    <div v-if="order.status === 'pending' && paymentInfo" class="bg-white rounded-2xl shadow-sm p-6 mb-6 border border-apricot/30">
+      <h2 class="font-medium text-text-primary mb-1">繳費資訊</h2>
+      <p class="text-xs text-text-muted mb-4">請於期限內完成繳費，繳費後按下方「查詢付款結果」更新訂單狀態。</p>
+      <dl class="text-sm space-y-2">
+        <template v-if="paymentInfo.v_account">
+          <div class="flex gap-3"><dt class="w-24 text-text-muted">銀行代碼</dt><dd class="text-text-primary font-medium">{{ paymentInfo.bank_code }}</dd></div>
+          <div class="flex gap-3"><dt class="w-24 text-text-muted">虛擬帳號</dt><dd class="text-text-primary font-medium tracking-wider">{{ paymentInfo.v_account }}</dd></div>
+        </template>
+        <div v-if="paymentInfo.payment_no" class="flex gap-3"><dt class="w-24 text-text-muted">繳費代碼</dt><dd class="text-text-primary font-medium tracking-wider">{{ paymentInfo.payment_no }}</dd></div>
+        <div v-if="paymentInfo.barcode_1" class="flex gap-3">
+          <dt class="w-24 text-text-muted">繳費條碼</dt>
+          <dd class="text-text-primary font-medium tracking-wider space-y-1">
+            <div>{{ paymentInfo.barcode_1 }}</div>
+            <div>{{ paymentInfo.barcode_2 }}</div>
+            <div>{{ paymentInfo.barcode_3 }}</div>
+          </dd>
+        </div>
+        <div v-if="paymentInfo.expire_date" class="flex gap-3"><dt class="w-24 text-text-muted">繳費期限</dt><dd class="text-rose-primary font-medium">{{ paymentInfo.expire_date }}</dd></div>
+      </dl>
+    </div>
+
+    <!-- ECPay Payment -->
+    <div v-if="order.status === 'pending'" class="bg-white rounded-2xl shadow-sm p-6 mb-6">
+      <h2 class="font-medium text-text-primary mb-1">綠界線上付款</h2>
+      <p class="text-xs text-text-muted mb-4">將前往綠界付款頁，可選擇信用卡、ATM 轉帳、超商代碼／條碼等方式。信用卡付款完成後會自動導回並查詢結果；ATM／超商繳費完成後，請回到此頁按「查詢付款結果」。</p>
+      <div class="flex flex-wrap gap-4">
+        <button
+          @click="handleEcpayCheckout"
+          :disabled="paying || redirecting || querying"
+          class="bg-rose-primary text-white px-8 py-3 rounded-full text-sm font-medium hover:bg-rose-dark transition-colors disabled:opacity-50"
+        >
+          {{ redirecting ? '前往綠界中...' : '前往綠界付款' }}
+        </button>
+        <button
+          @click="handleEcpayQuery"
+          :disabled="paying || redirecting || querying"
+          class="border border-rose-primary text-rose-primary px-8 py-3 rounded-full text-sm font-medium hover:bg-rose-primary/10 transition-colors disabled:opacity-50"
+        >
+          {{ querying ? '查詢中...' : '查詢付款結果' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Simulated Payment Buttons -->
+    <div v-if="order.status === 'pending'" class="bg-white rounded-2xl shadow-sm p-6">
+      <h2 class="font-medium text-text-primary mb-1">模擬付款</h2>
+      <p class="text-xs text-text-muted mb-4">僅供示範，不會實際扣款。</p>
+      <div class="flex flex-wrap gap-4">
+        <button
+          @click="handlePaySuccess"
+          :disabled="paying || redirecting || querying"
+          class="bg-sage text-white px-8 py-3 rounded-full text-sm font-medium hover:bg-sage/90 transition-colors disabled:opacity-50"
+        >
+          {{ paying ? '處理中...' : '付款成功' }}
+        </button>
+        <button
+          @click="handlePayFail"
+          :disabled="paying || redirecting || querying"
+          class="bg-red-500 text-white px-8 py-3 rounded-full text-sm font-medium hover:bg-red-600 transition-colors disabled:opacity-50"
+        >
+          {{ paying ? '處理中...' : '付款失敗' }}
+        </button>
+      </div>
     </div>
   </template>
 </div>

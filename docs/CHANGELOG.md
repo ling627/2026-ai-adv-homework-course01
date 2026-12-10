@@ -6,7 +6,16 @@
 
 ### 新增
 
+- 2026-12-10：綠界 ECPay AIO 全方位金流（付款方式全部開放）。因本機收不到綠界通知，付款結果由本機主動呼叫 `QueryTradeInfo/V5` 確認；ATM／超商代碼／條碼取號後以 `QueryPaymentInfo` 取得繳費資訊顯示於訂單頁。新增 `POST /api/orders/:id/ecpay/checkout`、`POST /api/orders/:id/ecpay/query`、`POST /ecpay/result`、`POST /ecpay/notify`，資料表 `ecpay_payments`、`ecpay_payment_info`，服務模組 `src/services/ecpay.js`，測試 `tests/ecpay.test.js`（21 個）。
 - 2026-12-10：專案文件 `docs/`（README、ARCHITECTURE、DEVELOPMENT、FEATURES、TESTING、CHANGELOG）與計畫目錄 `docs/plans/`、`docs/plans/archive/`。
+
+### 修正
+
+- 2026-12-10：測試重複執行會耗盡商品庫存。`tests/setup.js` 新增 `preserveProductStock()`，`orders`、`adminOrders`、`ecpay` 測試跑完自動改回原庫存。
+
+### 變更
+
+- 2026-12-10：`GET /api/orders/:id` 回應新增 `ecpay_payment`。訂單詳情頁新增「前往綠界付款」「查詢付款結果」與「繳費資訊」卡片，原模擬付款按鈕保留並標示為「模擬付款」。
 
 ## [1.0.0]
 

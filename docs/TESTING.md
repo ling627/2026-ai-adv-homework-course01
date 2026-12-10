@@ -1,6 +1,6 @@
 # 測試規範與指南
 
-使用 Vitest 2 + Supertest 做 API 整合測試。Supertest 直接掛載 `app.js`，不需要先啟動伺服器。目前共 6 個檔案、32 個測試。沒有前端測試，也沒有覆蓋率設定。
+使用 Vitest 2 + Supertest 做 API 整合測試。Supertest 直接掛載 `app.js`，不需要先啟動伺服器。目前共 7 個檔案、53 個測試。沒有前端測試，也沒有覆蓋率設定。
 
 ## 執行
 
@@ -13,7 +13,7 @@ npx vitest                                 # watch 模式（每次存檔重跑�
 
 前置條件：`.env` 要有 `JWT_SECRET`。
 
-> **⚠️ 測試直接寫入開發用的 `database.sqlite`。** 沒有獨立的測試資料庫，也不會清理。每次執行都會留下新使用者、訂單，並扣除商品庫存。
+> **⚠️ 測試直接寫入開發用的 `database.sqlite`。** 沒有獨立的測試資料庫，也不會清理。每次執行都會留下新使用者與訂單。會下單的測試檔（`orders`、`adminOrders`、`ecpay`）用 `preserveProductStock()` 在跑完後把商品庫存改回原值，所以庫存不會越跑越少。
 
 ## 測試檔案
 
@@ -25,6 +25,7 @@ npx vitest                                 # watch 模式（每次存檔重跑�
 | `orders.test.js` | 6 | 建立訂單、空購物車、未登入、列表、詳情、404 | **模擬付款**、庫存扣除、收件欄位驗證 |
 | `adminProducts.test.js` | 6 | 列表、新增、編輯、刪除、一般使用者 403、未登入 401 | 欄位驗證、409 與 500 的刪除情境 |
 | `adminOrders.test.js` | 4 | 列表、狀態篩選、詳情、一般使用者 403 | 不存在訂單的 404 |
+| `ecpay.test.js` | 21 | CheckMacValue 官方向量與竄改偵測、交易編號、ItemName；checkout 參數；查詢的未付款／已付款／節流／CMV 竄改／金額不符／403；ATM 與超商取號資訊、取號查詢竄改、取號後付款；`/ecpay/result` 導回、`/ecpay/notify` 回應 | 真實連線綠界、前端頁面 |
 | `setup.js` | — | 共用輔助函式（不是測試檔） | |
 
 ## 執行順序與依賴關係
@@ -39,7 +40,7 @@ auth → products → cart → orders → adminProducts → adminOrders
 
 **這份順序實際上不會生效。** Vitest 2 的 `sequence` 沒有 `files` 這個選項。預設排序器依快取決定順序：上次失敗的優先，其次耗時長的優先；沒有快取時依檔案大小由大到小。實測無快取時從 `orders.test.js` 開始執行。
 
-因此**新測試不可依賴其他檔案先執行**。現有 6 個檔案各自準備所需資料，彼此沒有程式上的依賴，只透過資料庫狀態互相影響。若真的需要固定順序，要自訂 `sequence.sequencer`。
+因此**新測試不可依賴其他檔案先執行**。現有 7 個檔案各自準備所需資料，彼此沒有程式上的依賴，只透過資料庫狀態互相影響。若真的需要固定順序，要自訂 `sequence.sequencer`。
 
 `hookTimeout` 設為 10000 毫秒。
 
@@ -55,6 +56,9 @@ auth → products → cart → orders → adminProducts → adminOrders
 | `orders` | 建立訂單後購物車被清空，下一個「空購物車」測試依賴此結果；`orderId` 供詳情使用 |
 | `adminProducts` | 新增 → 編輯 → 刪除，共用 `createdProductId` |
 | `adminOrders` | `beforeAll` 建立一張訂單供全部測試使用 |
+| `ecpay` | `beforeAll` 註冊使用者；每個 API 測試自建訂單，測試之間不互相依賴 |
+
+`ecpay.test.js` 在檔案開頭設定綠界公開測試帳號的環境變數（必須在 `require('./setup')` 之前，`dotenv` 不會覆寫已存在的值），並用 `vi.spyOn(globalThis, 'fetch')` 模擬綠界回應，**不會真的連線綠界**。模擬回應依 URL 分流 `QueryTradeInfo/V5` 與 `QueryPaymentInfo`，並以 `generateCheckMacValue` 算出合法檢查碼。
 
 ## 輔助函式（`tests/setup.js`）
 
@@ -64,14 +68,15 @@ auth → products → cart → orders → adminProducts → adminOrders
 | `request` | Supertest |
 | `getAdminToken()` | 用寫死的預設管理員帳密登入，回傳 token 字串 |
 | `registerUser(overrides?)` | 註冊新使用者，回傳 `{ token, user }`；`overrides` 可指定 `email`、`password`、`name`。預設 Email 含時間戳與亂數，不會重複 |
+| `preserveProductStock()` | 在 `describe` 內呼叫：`beforeAll` 記下所有商品庫存，`afterAll` 改回原值。必須寫在該 `describe` 其他 `beforeAll` 之前（hook 依註冊順序執行）。直接讀寫 `src/database.js` 的連線 |
 
-`setup.js` 沒有設定在 `setupFiles`，每個測試檔要自行 `require('./setup')`。兩個函式都不檢查回應狀態，失敗時會出現 `Cannot read properties of null (reading 'token')`。
+`setup.js` 沒有設定在 `setupFiles`，每個測試檔要自行 `require('./setup')`。`getAdminToken`、`registerUser` 都不檢查回應狀態，失敗時會出現 `Cannot read properties of null (reading 'token')`。
 
 ## 撰寫新測試
 
 1. 建立 `tests/<name>.test.js`。
 2. `require('./setup')`；`describe`、`it`、`expect`、`beforeAll` 是全域變數。
-3. 在 `beforeAll` 建立**自己的**使用者和商品，不要依賴種子商品。
+3. 在 `beforeAll` 建立**自己的**使用者和商品，不要依賴種子商品。若必須用種子商品下單，在 `describe` 開頭呼叫 `preserveProductStock()`。
 4. 同時驗證狀態碼與回應格式（`data`、`error`、`message`）。
 5. 在 `afterAll` 刪除建立的商品。
 6. `vitest.config.js` 的 `sequence.files` 不需要更新（沒有作用）。
@@ -120,9 +125,18 @@ describe('Example API', () => {
 
 ## 常見陷阱
 
-### 1. 重複執行多次後購物車測試失敗
+### 1. 商品庫存不足導致購物車／訂單測試失敗
 
-`cart`、`orders`、`adminOrders` 都使用 `GET /api/products` 的第一筆商品，而 `orders` 與 `adminOrders` 每次執行各扣 1 件庫存。實測從全新資料庫連續執行，**第 15 次**出現失敗：
+`cart`、`orders`、`adminOrders`、`ecpay` 都使用 `GET /api/products` 的第一筆商品下單，一次完整執行約扣 16 件（`ecpay` 14、`orders` 與 `adminOrders` 各 1）。2026-12-10 起這三個檔案使用 `preserveProductStock()`，跑完自動改回原庫存；實測連續執行 3 次，53 個測試全過，庫存維持 30。
+
+仍可能被扣光的情況：
+
+- 測試中途被中斷（Ctrl+C、程序被殺），`afterAll` 沒機會執行。
+- 編輯器外掛（例如 VS Code 的 Vitest 擴充）在存檔時自動跑測試，可能跑到修改到一半的舊版測試檔。
+- 在瀏覽器實際下單買光第一筆商品（不是測試造成，但效果相同）。
+- 新增會下單的測試檔卻沒有呼叫 `preserveProductStock()`。
+
+庫存不足時的失敗長這樣：
 
 ```
 × Cart API > should update cart item quantity (guest mode)      expected 400 to be 200

@@ -66,6 +66,41 @@ function initializeDatabase() {
       quantity INTEGER NOT NULL,
       FOREIGN KEY (order_id) REFERENCES orders(id)
     );
+
+    -- 綠界 AIO 付款嘗試紀錄：每次「前往綠界付款」產生一筆（MerchantTradeNo 永久唯一）
+    -- trade_status 為 QueryTradeInfo 回傳值：NULL=尚未查詢、'0'=未付款、'1'=已付款、其他=錯誤碼
+    CREATE TABLE IF NOT EXISTS ecpay_payments (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL,
+      merchant_trade_no TEXT UNIQUE NOT NULL,
+      total_amount INTEGER NOT NULL,
+      trade_status TEXT,
+      trade_no TEXT,
+      payment_type TEXT,
+      payment_date TEXT,
+      last_queried_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (order_id) REFERENCES orders(id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ecpay_payments_order_id ON ecpay_payments(order_id);
+
+    -- ATM／超商代碼／條碼的取號（繳費）資訊，由本機主動呼叫 QueryPaymentInfo 取得
+    -- 獨立成表：既有資料庫沒有 migration，不修改 ecpay_payments 欄位
+    CREATE TABLE IF NOT EXISTS ecpay_payment_info (
+      payment_id TEXT PRIMARY KEY,
+      payment_type TEXT,
+      bank_code TEXT,
+      v_account TEXT,
+      payment_no TEXT,
+      barcode_1 TEXT,
+      barcode_2 TEXT,
+      barcode_3 TEXT,
+      expire_date TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (payment_id) REFERENCES ecpay_payments(id)
+    );
   `);
 
   // Seed data

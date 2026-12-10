@@ -2,7 +2,7 @@
 
 ## 專案概述
 
-花漾生活（Flower Life）花卉電商 — Node.js + Express 4 + SQLite（`better-sqlite3`）+ EJS + Vue 3（CDN）+ Tailwind CSS 4，JWT 認證，Vitest + Supertest 測試。後端使用 CommonJS。付款為模擬，ECPay 尚未串接。
+花漾生活（Flower Life）花卉電商 — Node.js + Express 4 + SQLite（`better-sqlite3`）+ EJS + Vue 3（CDN）+ Tailwind CSS 4，JWT 認證，Vitest + Supertest 測試。後端使用 CommonJS。付款串接綠界 ECPay AIO（測試環境），因只在本機執行、收不到綠界通知，付款結果一律由本機主動呼叫查詢 API 確認；模擬付款保留。
 
 ## 常用指令
 
@@ -22,6 +22,7 @@
 - 頁面沒有伺服器端權限保護，任何權限控管都要做在 API（`authMiddleware`、`adminMiddleware`）。
 - 沒有 migration 機制，修改 `CREATE TABLE` 不會套用到既有資料庫；刪除 `database.sqlite` 前要先確認。
 - SQL 一律用 `?` 參數化；多筆寫入用 `db.transaction()`。
+- 綠界：不可採信任何回傳到本站的付款內容（`/ecpay/result`、`/ecpay/notify` 不改訂單狀態），只有 `QueryTradeInfo` 驗證 CheckMacValue 與金額後才能改 `paid`；HashKey/HashIV 只從環境變數讀、不可出現在前端。
 - 功能開發使用 docs/plans/ 記錄計畫；完成後移至 docs/plans/archive/
 
 ## 詳細文件

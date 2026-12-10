@@ -10,7 +10,7 @@
 | 商品列表與詳情 | ✅ 完成 | 沒有搜尋、分類、排序選項 |
 | 購物車（訪客與會員） | ✅ 完成 | 登入時不合併訪客購物車 |
 | 建立與查詢訂單 | ✅ 完成 | 沒有取消訂單 |
-| 付款 | ⚠️ 僅模擬 | ECPay 尚未實作 |
+| 付款 | ✅ 綠界 AIO＋模擬 | 本機收不到綠界通知，付款結果靠主動查詢；ATM／超商繳費後需手動查詢 |
 | 運費 | ⚠️ 僅前端顯示 | 不計入訂單金額 |
 | 後台商品管理 | ✅ 完成 | 有已知錯誤，見該節 |
 | 後台訂單查詢 | ✅ 完成 | 唯讀，不能改狀態 |
@@ -264,13 +264,66 @@ Email 不做大小寫正規化，`A@x.com` 與 `a@x.com` 是兩個帳號。
 
 付款失敗後不能重試，庫存也不回補。
 
+### 綠界 AIO 付款
+
+本專案只在本機執行，綠界的 Server 通知（`ReturnURL`、`PaymentInfoURL`）連不進來，所以**付款結果一律由本機主動呼叫綠界查詢 API 確認**，不採信任何回傳到本站的付款內容。付款方式全部開放（`ChoosePayment=ALL`）。
+
+**產生付款表單 `POST /api/orders/:id/ecpay/checkout`**（JWT）
+
+- 訂單須屬於本人且為 `pending`。每次呼叫都建立一筆新的 `ecpay_payments`，並產生新的 `MerchantTradeNo`（`FL` + 台灣時間 `yyMMddHHmmss` + 6 碼英數，共 20 碼）。
+- 回傳 `{ action_url, merchant_trade_no, params }`，前端以隱藏表單整頁 POST 到綠界（不可用 iframe）。
+- `ItemName` 為「商品名 x 數量」以 `#` 串接，移除 `<>#` 與控制字元，截到 200 字內。
+
+**查詢付款結果 `POST /api/orders/:id/ecpay/query`**（JWT）
+
+1. 取該訂單最新一筆 `ecpay_payments`；沒有則 400 `NO_PAYMENT`。
+2. 訂單已非 `pending` → 不呼叫綠界，直接回目前狀態。
+3. 同一筆 5 秒內重複查詢 → 直接回上次結果（綠界查太快會 HTTP 403 並封鎖 30 分鐘）。
+4. 呼叫 `QueryTradeInfo/V5`，驗證 `CheckMacValue`、`MerchantID`、`MerchantTradeNo`。
+5. `TradeStatus=1` 且 `TradeAmt` 等於訂單金額 → transaction 內把付款紀錄與訂單改為 `paid`（只改 `pending`，重複查詢不重複處理）。
+6. `TradeStatus=0` 且付款方式為 `ATM_*`／`CVS_*`／`BARCODE_*` → 另呼叫 `QueryPaymentInfo` 取得繳費資訊（ATM 取號成功 `RtnCode=2`、超商 `10100073`），存入 `ecpay_payment_info`。這一步失敗只記錄警告，不影響查詢結果。
+7. 其他結果訂單維持 `pending`，可重新付款。
+
+回應 `{ order(含 items), payment }`，`payment` 含 `trade_status`、`payment_type`、`payment_date`、`payment_info`。`trade_status` 存的是最後一次查到的 `TradeStatus`：`null` 尚未查詢、`0` 未付款（含 ATM／超商已取號未繳費）、`1` 已付款，其他為綠界代碼（例如 `10200095` 交易未成立）；`last_queried_at` 為最後查詢時間，用於 5 秒節流。`message` 依狀態：「付款成功」、「已取號，請於 … 前完成繳費…」、「尚未完成付款…」、「交易未成立，可重新付款」等。
+
+| 情境 | 狀態 | `error` |
+|---|---|---|
+| 訂單不存在或屬於別人 | 404 | `NOT_FOUND` |
+| 尚未前往綠界付款 | 400 | `NO_PAYMENT` |
+| checkout 時訂單非 `pending` | 400 | `INVALID_STATUS` |
+| 綠界設定不完整 | 500 | `ECPAY_CONFIG_ERROR` |
+| 綠界回應 `CheckMacValue` 不符 | 502 | `ECPAY_CHECKMAC_INVALID` |
+| 綠界回應特店或交易編號不符 | 502 | `ECPAY_RESPONSE_MISMATCH` |
+| 已付款但金額與訂單不符 | 502 | `ECPAY_AMOUNT_MISMATCH` |
+| 綠界回 HTTP 403（查太快） | 502 | `ECPAY_RATE_LIMITED` |
+| 連線失敗或其他 HTTP 錯誤 | 502 | `ECPAY_NETWORK_ERROR`／`ECPAY_HTTP_ERROR` |
+
+**訂單詳情**：`GET /api/orders/:id` 另回傳 `ecpay_payment`（最新一筆付款與繳費資訊，沒有則 `null`），只讀本機資料庫。
+
+**綠界導回端點**（不需 JWT，不改訂單狀態）
+
+- `POST /ecpay/result`：信用卡等即時付款完成（`OrderResultURL`）或 ATM／超商取號完成（`ClientRedirectURL`）時，瀏覽器 POST 到此。只用 `MerchantTradeNo` 找訂單，302 到 `/orders/:id?payment=return`；找不到導 `/orders`。
+- `POST /ecpay/notify`：`ReturnURL` 是綠界必填參數，本機收不到，只驗證 `CheckMacValue` 並回純文字 `1|OK`（失敗回 `0|CheckMacValue Error`）。
+
+**測試環境注意**
+
+- 測試卡：`4311-9522-2222-2222`，有效期限任意未來日期，安全碼 `222`，3D 驗證碼 `1234`。
+- 信用卡頁右側「綠界支付掃碼」區塊的「測試付款請點此」是綠界Pay App 掃碼的模擬，實測按「交易成功」後不會導回本站，查詢結果仍為未付款。測信用卡請填左側表單。
+- 綠界信用卡頁也會出現 Apple Pay、iPASS MONEY、街口等頁籤，查詢結果的 `payment_type` 可能不是 `Credit_CreditCard`。
+- ATM 取號已實測（2026-12-10，測試環境，以腳本直接下單並指定台灣銀行，未經付款方式選擇頁）：
+  - 綠界先 302 到 `/Cashier/RetainPaymentType` 完成取號，再以「交易資料傳輸中」頁面自動 POST 到 `ClientRedirectURL`（`http://localhost:3001/ecpay/result`），帶回 `RtnCode=2`、`BankCode`、`vAccount`、`ExpireDate` 等欄位，`localhost:3001` 可被接受。
+  - 取號後 `QueryTradeInfo` 回 `TradeStatus=0`、`PaymentType=ATM_BOT`；`QueryPaymentInfo` 回 `RtnCode=2`、`BankCode=004`、16 碼 `vAccount`、`ExpireDate`（`yyyy/MM/dd`，預設 3 天後）。兩者回應皆為 URL-encoded 字串，CheckMacValue 驗證通過，欄位名稱與程式一致。
+  - 進入綠界頁面但尚未取號時，兩支查詢的 `PaymentType` 皆為空字串，程式視為「尚未完成付款」，不會呼叫 `QueryPaymentInfo`。
+  - 超商代碼／條碼未實測，回應格式依官方文件。
+- ATM／超商在本機無法真的繳費。綠界後台的模擬付款主要觸發 `ReturnURL` 通知，是否會讓查詢變成已付款**未實測**；已付款分支由自動化測試涵蓋。
+
 `action` 的檢查用物件查表，像 `constructor` 這類物件內建屬性名稱會通過驗證，依原始碼推斷在有效訂單上會變成 500。
 
 ### 頁面行為
 
 - **`/checkout`**：需登入；購物車為空自動導回 `/cart`。右側摘要含運費顯示。送出成功導向訂單詳情，**頁面顯示的總計（含運費）可能比訂單金額多 NT$150**。失敗時顯示後端訊息。
 - **`/orders`**：需登入；狀態顯示為待付款／已付款／付款失敗。
-- **`/orders/:id`**：需登入；`pending` 訂單顯示「付款成功」「付款失敗」兩顆按鈕。
+- **`/orders/:id`**：需登入；`pending` 訂單顯示「前往綠界付款」「查詢付款結果」，以及標示為「模擬付款」的「付款成功」「付款失敗」按鈕。已取號未繳費時顯示「繳費資訊」卡片（ATM 銀行代碼與虛擬帳號、超商繳費代碼、條碼三段、繳費期限）。網址帶 `?payment=return`（綠界導回）時自動查詢一次並清掉參數。
 
 ---
 

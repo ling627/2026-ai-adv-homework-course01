@@ -26,4 +26,25 @@ async function registerUser(overrides = {}) {
   return { token: res.body.data.token, user: res.body.data.user };
 }
 
-module.exports = { app, request, getAdminToken, registerUser };
+/**
+ * 測試共用開發資料庫，下單會扣商品庫存。在 describe 內呼叫此函式：
+ * beforeAll 記下所有商品庫存，afterAll 改回原值，避免重複執行後庫存被扣光。
+ * 必須放在該 describe 其他 beforeAll 之前（hook 依註冊順序執行）。
+ */
+function preserveProductStock() {
+  const db = require('../src/database');
+  let snapshot = [];
+
+  beforeAll(() => {
+    snapshot = db.prepare('SELECT id, stock FROM products').all();
+  });
+
+  afterAll(() => {
+    const restore = db.prepare('UPDATE products SET stock = ? WHERE id = ?');
+    db.transaction(() => {
+      for (const p of snapshot) restore.run(p.stock, p.id);
+    })();
+  });
+}
+
+module.exports = { app, request, getAdminToken, registerUser, preserveProductStock };

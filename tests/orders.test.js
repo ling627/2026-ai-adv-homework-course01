@@ -1,6 +1,8 @@
-const { app, request, registerUser } = require('./setup');
+const { app, request, registerUser, preserveProductStock } = require('./setup');
 
 describe('Orders API', () => {
+  preserveProductStock();
+
   let userToken;
   let productId;
   let orderId;
